@@ -34,7 +34,14 @@ aside{box-shadow:0 10px 28px #0002;border-radius:14px}
 .p-neon .w{color:#fff;text-shadow:0 0 3px #00b7ff,0 0 9px #00b7ff,0 0 2px #000}.p-neon .b{color:#240016;text-shadow:0 0 3px #ff2fa0,0 0 9px #ff2fa0,0 0 2px #ff2fa0}
 .p-metal .w{color:#ffd766;text-shadow:0 1px 0 #8a5a00,0 2px 3px #000a}.p-metal .b{color:#5d6b7a;text-shadow:0 1px 0 #e8eef5,0 2px 3px #000a}
 .p-pixel svg{shape-rendering:crispEdges}
-</style></head><body><main>
+.pc{display:flex;align-items:center;justify-content:center;width:100%;height:100%;position:relative;z-index:1;pointer-events:none}
+:root[data-theme="light"]{color-scheme:light;--bg:#ffffff;--ink:#111111;--mute:#555555;--card:#ffffff;--line:#d5d5d5}
+:root[data-theme="dark"]{color-scheme:dark;--bg:#000000;--ink:#eeeeee;--mute:#999999;--card:#000000;--line:#333333}
+:root[data-theme="grey"]{color-scheme:light;--bg:#808080;--ink:#000000;--mute:#141414;--card:#808080;--line:#595959}
+#theme{position:absolute;top:calc(8px + env(safe-area-inset-top,0px));right:8px;font:13px system-ui,sans-serif;padding:6px 12px;border:1px solid var(--line);border-radius:20px;background:var(--card);color:var(--ink);cursor:pointer}
+main{padding-top:56px}
+</style></head><body><button id="theme"></button>
+<main>
 <div id="board"></div>
 <aside>
 <h1>???</h1>
@@ -52,7 +59,7 @@ aside{box-shadow:0 10px 28px #0002;border-radius:14px}
 <button class="a" id="resign">Resign game</button>
 <button class="a" id="mute">Sound: on</button>
 <button class="a" id="reset">Restart test</button>
-<p class="sub">Opponent from 600 up: <a href="https://github.com/CSSLab/maia3">Maia-3</a> by CSSLab, University of Toronto (AGPL-3.0).</p>
+<p class="sub">Opponent: <a href="https://github.com/CSSLab/maia3">Maia-3</a> by CSSLab, University of Toronto (AGPL-3.0).</p>
 </aside></main>
 <script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.23.2/dist/ort.wasm.min.js"></script>
 <script id="engine">
@@ -226,12 +233,12 @@ function think(root,past,limit,maxDepth){
 }
 </script>
 <script>
-const $=id=>document.getElementById(id),KEY="eloTest1";
+const $=id=>document.getElementById(id),KEY="eloTest2";
 // Rating estimate: Bayesian over 100..2200, from results plus move accuracy
 function estimate(games){
   let sum=0,tot=0;
   for(let e=100;e<=2600;e+=10){
-    let lp=-((e-700)**2)/(2*700**2);
+    let lp=-((e-1000)**2)/(2*700**2);
     for(const g of games){
       const p=1/(1+10**((g.bot-e)/400));
       lp+=g.res*Math.log(p)+(1-g.res)*Math.log(1-p);
@@ -305,15 +312,30 @@ for(const [id,key,list] of [["boardSel","board",BOARDS],["pieceSel","piece",PIEC
     if(key=="sound"&&!muted)try{ac=ac||new (window.AudioContext||window.webkitAudioContext)();ac.resume();clack(0,.5);}catch(e){}};
 }
 applyLook();
+let slid=null;
+let theme=matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";
+try{theme=localStorage.getItem("chessTheme")||theme}catch(e){}
+function applyTheme(){
+  document.documentElement.dataset.theme=theme;
+  $("theme").textContent={light:"☀️ Light",dark:"🌙 Dark",grey:"☁️ Grey"}[theme];
+  try{localStorage.setItem("chessTheme",theme)}catch(e){}
+}
+$("theme").onclick=()=>{theme={light:"dark",dark:"grey",grey:"light"}[theme]||"light";applyTheme();};
+applyTheme();
 function draw(){
   const board=$("board");board.innerHTML="";
   const targets=sel<0?[]:legal(S).filter(m=>m.f==sel).map(m=>m.to);
   for(let n=0;n<64;n++){
     const i=me>0?n:63-n,p=S.b[i],el=document.createElement("button");
     el.className="s"+(((i>>3)+i)%2?" d":"")+(i==sel?" sel":"")+(targets.includes(i)?" to":"")+(last&&(last.f==i||last.to==i)?" last":"")+(p?side(p)>0?" w":" b":"");
-    el.innerHTML=pieceHTML(p);
+    el.innerHTML=p?'<span class="pc">'+pieceHTML(p)+"</span>":"";
     el.setAttribute("aria-label","abcdefgh"[i&7]+(8-(i>>3))+" "+p);
     el.onclick=()=>click(i);board.appendChild(el);
+  }
+  if(last&&last!==slid){
+    slid=last;const pos=i=>{const n=me>0?i:63-i;return[n%8,n>>3];},[fx,fy]=pos(last.f),[tx,ty]=pos(last.to),size=board.clientWidth/8;
+    const pc=board.children[ty*8+tx].firstChild;
+    if(pc&&pc.animate)pc.animate([{transform:"translate("+(fx-tx)*size+"px,"+(fy-ty)*size+"px)"},{transform:"none"}],{duration:180+Math.random()*120,easing:"ease-in-out"});
   }
   $("card").innerHTML="";
   for(let i=0;i<10;i++){const g=data.games[i],c=document.createElement("button");
@@ -322,7 +344,7 @@ function draw(){
 }
 function newGame(){
   gen++;if(data.games.length>=10)return finish();
-  S=start();states=[S];me=data.games.length%2?-1:1;sel=-1;last=null;loss=count=0;hist=[];over=false;seen={};
+  S=start();states=[S];newHunts();me=data.games.length%2?-1:1;sel=-1;last=null;loss=count=0;hist=[];over=false;seen={};
   $("next").hidden=true;$("resign").hidden=false;$("review").hidden=true;$("promoBox").hidden=false;rv.g=-1;
   $("status").textContent="Game "+(data.games.length+1)+" of 10. You are "+(me>0?"white.":"black.");
   draw();if(me<0)reply();
@@ -340,7 +362,7 @@ function finish(){
   const e=Math.round(estimate(data.games)/10)*10,lo=Math.max(100,e-30);
   $("next").hidden=true;$("resign").hidden=true;
   document.querySelector("h1").textContent=e>=2400?"2400+":lo+"–"+(lo+50);
-  $("status").textContent="Your estimated rating, roughly on the Lichess scale. Ten games only give a ballpark.";
+  $("status").textContent="Your estimated rating. Ten games only give a ballpark.";
   $("resign").hidden=true;$("promoBox").hidden=true;openReview(0);
 }
 function check(){
@@ -350,7 +372,7 @@ function check(){
   if(S.h>=100||seen[key]>=3||!left.length||(left.length==1&&"NB".includes(left[0].toUpperCase()))){end(.5,"Drawn position.");return true;}
   return false;
 }
-// Maia-3 plays from 600 up, predicting what a human of that rating would do
+// Maia-3 predicts what a human of a given rating would play
 let session=null,states=[];
 function loadMaia(){
   if(!session){
@@ -365,18 +387,54 @@ async function maiaMove(s,elo){
   const x=new Float32Array(64*96);
   hist.forEach((h,n)=>h.b.forEach((p,i)=>{if(p)x[flip(i,h.t)*96+n*12+"pnbrqk".indexOf(p.toLowerCase())+(side(p)==h.t?0:6)]=1;}));
   const num=v=>new ort.Tensor("int64",BigInt64Array.from([BigInt(Math.round(v))]),[1]);
-  const out=(await model.run({tokens:new ort.Tensor("float32",x,[1,64,96]),self_elo:num(elo),oppo_elo:num(elo)})).logits_move.data;
+  const temp=elo<1000?1+(1000-elo)/1000:1;
+  const out=(await model.run({tokens:new ort.Tensor("float32",x,[1,64,96]),self_elo:num(Math.max(600,elo-400)),oppo_elo:num(Math.max(600,elo-400))})).logits_move.data;
   const ms=legal(s),logit=m=>{const f=flip(m.f,s.t),t=flip(m.to,s.t);return out[m.pr?4096+(f&7)*32+(t&7)*4+"QRBN".indexOf(m.pr):f*64+t];};
-  const l=ms.map(logit),top=Math.max(...l),w=l.map(v=>Math.exp(v-top)),sum=w.reduce((a,b)=>a+b);
-  // sample like a human, ignoring moves under 2% of the likeliest one
-  const keep=w.map(v=>v>=.02?v:0);let r=Math.random()*keep.reduce((a,b)=>a+b);
+  const l=ms.map(logit),top=Math.max(...l),w=l.map(v=>Math.exp((v-top)/temp)),sum=w.reduce((a,b)=>a+b);
+  unsure=1-1/sum; // how torn it is between moves
+  // sample like a human, including the occasional bad move
+  const keep=w;let r=Math.random()*keep.reduce((a,b)=>a+b);
   for(let i=0;i<ms.length;i++)if((r-=keep[i])<0)return ms[i];
   return ms[w.indexOf(1)];
 }
+// The Jynxzi special: 1 to 3 brilliant hunts a game (usually 1) from bots rated below 1600
+let hunts=0,budget=1,lastHunt=0,brag=false,unsure=.5;
+function newHunts(){const r=Math.random();budget=r<.7?1:r<.92?2:3;hunts=lastHunt=0;brag=false;}
+const material=(s,t)=>s.b.reduce((v,p)=>v+(p&&side(p)==t?VAL[p.toUpperCase()]:0),0);
+function huntBrilliant(s,m,elo){
+  if(elo>=1600||hunts>=budget||states.length<14||states.length-lastHunt<10||Math.random()>.35)return m;
+  const flashy=legal(s).filter(x=>{
+    const piece=s.b[x.f].toUpperCase(),got=s.b[x.to]?VAL[s.b[x.to].toUpperCase()]:0,n=make(s,x);
+    if("PK".includes(piece)||VAL[piece]-got<200||!(got||inCheck(n,n.t)))return false;
+    return legal(n).some(r=>r.to==x.to);
+  });
+  if(!flashy.length)return m;
+  hunts++;lastHunt=states.length;brag=true;return flashy[Math.random()*flashy.length|0];
+}
+// Lost position? Look for a stalemate trick, like a person hoping you get careless
+function swindle(s,m){
+  if(material(s,-s.t)-material(s,s.t)<500||Math.random()>.7)return m;
+  const tricks=legal(s).filter(x=>{
+    const n=make(s,x),replies=legal(n);
+    if(!replies.length)return !inCheck(n,n.t);
+    return replies.some(r=>{if(!n.b[r.to])return false;const a=make(n,r);return !legal(a).length&&!inCheck(a,a.t);});
+  });
+  return tricks.length?tricks[Math.random()*tricks.length|0]:m;
+}
+// How long to "think": quick on obvious moves, up to 6s, or 12s once it has tried a brilliant
+function thinkTime(s,m){
+  const obvious=legal(s).length<=2||unsure<.15||(last&&m.to==last.to);
+  if(obvious)return 150+1000*Math.random()**3;
+  if(!hunts)return 150+5850*Math.random()**(4-2*unsure);
+  return 800+11200*Math.random()**(3-2*unsure);
+}
 function askBot(done){
-  const elo=botElo(),s=S,g=gen,wait=new Promise(r=>setTimeout(r,500+Math.random()*900));
-  const move=elo<600?Promise.resolve(botMove(s,elo)):maiaMove(s,elo);
-  Promise.all([move,wait]).then(([m])=>done(m)).catch(e=>{
+  const elo=botElo(),s=S,g=gen,from=Date.now();unsure=.5;
+  maiaMove(s,elo).then(m=>{
+    if(g!=gen)return;
+    m=swindle(s,huntBrilliant(s,m,elo));
+    setTimeout(()=>{if(g==gen)done(m);},Math.max(0,thinkTime(s,m)-(Date.now()-from)));
+  }).catch(e=>{
     console.error(e);if(g!=gen)return;
     $("status").textContent="The bot could not load. Check your connection, then tap here to retry.";
     $("status").onclick=()=>{$("status").onclick=null;$("status").textContent="Bot is thinking…";askBot(done);};
@@ -390,11 +448,11 @@ function click(i){
   if(over||S.t!=me)return;
   const ms=legal(S),m=ms.find(m=>m.f==sel&&m.to==i&&(!m.pr||m.pr==$("promo").value));
   if(!m){sel=side(S.b[i])==me?i:-1;return draw();}
-  hist.push([m.f,m.to,m.pr]);const before=S,g=gen;sfx(before,m);S=make(S,m);states.push(S);sel=-1;last=m;draw();
+  hist.push([m.f,m.to,m.pr]);const before=S,g=gen;const tried=brag;brag=false;sfx(before,m);S=make(S,m);states.push(S);sel=-1;last=m;draw();
   $("status").textContent="Bot is thinking…";over=true;
   setTimeout(()=>{if(g!=gen)return;over=false;
     const list=rate(before,ms,2,true),best=Math.max(...list.map(x=>x.v)),mine=list.find(x=>x.m.f==m.f&&x.m.to==m.to&&x.m.pr==m.pr).v;
-    loss+=Math.min(500,best-mine);count++;if(!check())reply();},40);
+    loss+=Math.min(500,best-mine);count++;if(!check()){reply();if(tried){$("status").textContent="Bot's last one was a brilliant hunt. It was not brilliant.";}}},40);
 }
 
 const NAMES=["Best","Excellent","Good","Inaccuracy","Mistake","Blunder"];
