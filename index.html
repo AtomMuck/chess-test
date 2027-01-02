@@ -40,7 +40,20 @@ aside{box-shadow:0 10px 28px #0002;border-radius:14px}
 :root[data-theme="grey"]{color-scheme:light;--bg:#808080;--ink:#000000;--mute:#141414;--card:#808080;--line:#595959}
 #theme{position:absolute;top:calc(8px + env(safe-area-inset-top,0px));right:8px;font:13px system-ui,sans-serif;padding:6px 12px;border:1px solid var(--line);border-radius:20px;background:var(--card);color:var(--ink);cursor:pointer}
 main{padding-top:56px}
+:root[data-theme="light"][data-wild="high"]{--bg:#d6d6d6}
+:root[data-theme="light"][data-wild="low"]{--bg:#fff8dc}
+:root[data-theme="light"][data-wild="side"]{--bg:#e4dcf0}
+:root[data-theme="dark"][data-wild="high"]{--bg:#14060a}
+:root[data-theme="dark"][data-wild="low"]{--bg:#1d1d1d}
+:root[data-theme="dark"][data-wild="side"]{--bg:#0d0a18}
+:root[data-theme="grey"][data-wild="high"]{--bg:#686868}
+:root[data-theme="grey"][data-wild="low"]{--bg:#989898}
+:root[data-theme="grey"][data-wild="side"]{--bg:#7c748c}
+body{transition:background .8s}
+#disclaimer{position:fixed;right:10px;bottom:calc(8px + env(safe-area-inset-bottom,0px));max-width:260px;margin:0;font-size:11px;line-height:1.4;text-align:right;color:var(--mute);pointer-events:none;z-index:2}
+main{padding-bottom:64px}
 </style></head><body><button id="theme"></button>
+<p id="disclaimer">Ratings are estimates only and may differ from your true strength by 200 points or more.</p>
 <main>
 <div id="board"></div>
 <aside>
@@ -240,6 +253,7 @@ function estimate(games){
   for(let e=100;e<=2600;e+=10){
     let lp=-((e-1000)**2)/(2*700**2);
     for(const g of games){
+      if(g.wild)continue; // wildcard games don't count toward your rating
       const p=1/(1+10**((g.bot-e)/400));
       lp+=g.res*Math.log(p)+(1-g.res)*Math.log(1-p);
       if(g.moves>=8)lp-=((e-2000*Math.exp(-g.acpl/170))**2)/(2*500**2);
@@ -351,7 +365,7 @@ function newGame(){
 }
 function end(res,why){
   over=true;gen++;
-  data.games.push({res,bot:botElo(),acpl:count?loss/count:300,moves:count,me,hist});
+  data.games.push({res,bot:botElo(),acpl:count?loss/count:300,moves:count,me,hist,wild:["high","low","side"].includes(mood)});
   try{localStorage.setItem(KEY,JSON.stringify(data))}catch(e){}
   $("resign").hidden=true;draw();
   if(data.games.length>=10)return finish();
@@ -387,22 +401,54 @@ async function maiaMove(s,elo){
   const x=new Float32Array(64*96);
   hist.forEach((h,n)=>h.b.forEach((p,i)=>{if(p)x[flip(i,h.t)*96+n*12+"pnbrqk".indexOf(p.toLowerCase())+(side(p)==h.t?0:6)]=1;}));
   const num=v=>new ort.Tensor("int64",BigInt64Array.from([BigInt(Math.round(v))]),[1]);
-  const temp=elo<1000?1+(1000-elo)/1000:1;
+  const temp=(elo<1000?1+(1000-elo)/1000:1)+(mood=="loose"?.5:0);
   const out=(await model.run({tokens:new ort.Tensor("float32",x,[1,64,96]),self_elo:num(Math.max(600,elo-400)),oppo_elo:num(Math.max(600,elo-400))})).logits_move.data;
   const ms=legal(s),logit=m=>{const f=flip(m.f,s.t),t=flip(m.to,s.t);return out[m.pr?4096+(f&7)*32+(t&7)*4+"QRBN".indexOf(m.pr):f*64+t];};
   const l=ms.map(logit),top=Math.max(...l),w=l.map(v=>Math.exp((v-top)/temp)),sum=w.reduce((a,b)=>a+b);
   unsure=1-1/sum; // how torn it is between moves
+  if(mood=="trick")return trickiest(s,ms.filter((m,i)=>w[i]>=.08)); // only moves a human might play
   // sample like a human, including the occasional bad move
   const keep=w;let r=Math.random()*keep.reduce((a,b)=>a+b);
   for(let i=0;i<ms.length;i++)if((r-=keep[i])<0)return ms[i];
   return ms[w.indexOf(1)];
 }
-// The Jynxzi special: 1 to 3 brilliant hunts a game (usually 1) from bots rated below 1600
+// The Jynxzi special: 1 to 3 brilliant hunts a game (usually 1) from my bot (600 and under)
 let hunts=0,budget=1,lastHunt=0,brag=false,unsure=.5;
-function newHunts(){const r=Math.random();budget=r<.7?1:r<.92?2:3;hunts=lastHunt=0;brag=false;}
+// Mood for the game: 5% trickster (both bots). Otherwise three 60/40 coins, majority wins:
+// heads plays straight, tails plays loose (Maia only).
+let mood="straight";
+const flipMood=()=>Math.random()<.05?"trick":[0,0,0].filter(()=>Math.random()<.6).length<2?"loose":"straight";
+// Trickster: among reasonably sound moves, pick the one that sets the most traps
+function trickiest(s,moves){
+  const look=m=>-search(make(s,m),2,-1e9,1e9,true),list=moves.map(m=>({m,v:look(m)})),best=Math.max(...list.map(x=>x.v));
+  const sound=list.filter(x=>x.v>=best-150);
+  for(const x of sound){
+    const n=make(s,x.m);let traps=inCheck(n,n.t)?1:0;
+    for(const r of legal(n)){if(!n.b[r.to])continue; // a capture that looks tempting but backfires
+      if(search(make(n,r),2,-1e9,1e9,true)>=x.v+150)traps+=2;}
+    x.t=traps+Math.random();
+  }
+  return sound.reduce((a,b)=>b.t>a.t?b:a).m;
+}
+// Wildcard (0.8% of games): a coin picks a 100 bot or Maia's limit. 1 in 10 of these lands on its side.
+let plan=[];
+const flipWild=()=>Math.random()<.1?"side":Math.random()<.5?"high":"low";
+// On its side: plan 3 moves from one look at the board, guessing your replies, then play them blind
+async function blindMove(s,elo){
+  let m=plan.shift();
+  const same=x=>m&&x.f==m.f&&x.to==m.to&&x.pr==m.pr;
+  if(!legal(s).some(same)){
+    plan=[];let t=s;const keep=states.slice();
+    for(let i=0;i<5&&legal(t).length;i++){const x=await maiaMove(t,elo);if(i%2==0)plan.push(x);t=make(t,x);states.push(t);}
+    states=keep;m=plan.shift();
+  }
+  return legal(s).find(same);
+}
+function newHunts(){mood=Math.random()<.008?flipWild():flipMood();plan=[];
+  document.documentElement.dataset.wild=["high","low","side"].includes(mood)?mood:"";const r=Math.random();budget=r<.7?1:r<.92?2:3;hunts=lastHunt=0;brag=false;}
 const material=(s,t)=>s.b.reduce((v,p)=>v+(p&&side(p)==t?VAL[p.toUpperCase()]:0),0);
 function huntBrilliant(s,m,elo){
-  if(elo>=1600||hunts>=budget||states.length<14||states.length-lastHunt<10||Math.random()>.35)return m;
+  if(elo>600||hunts>=budget||states.length<14||states.length-lastHunt<10||Math.random()>.35)return m;
   const flashy=legal(s).filter(x=>{
     const piece=s.b[x.f].toUpperCase(),got=s.b[x.to]?VAL[s.b[x.to].toUpperCase()]:0,n=make(s,x);
     if("PK".includes(piece)||VAL[piece]-got<200||!(got||inCheck(n,n.t)))return false;
@@ -430,9 +476,10 @@ function thinkTime(s,m){
 }
 function askBot(done){
   const elo=botElo(),s=S,g=gen,from=Date.now();unsure=.5;
-  maiaMove(s,elo).then(m=>{
+  // 200 to 600 is my bot, with the blunders and antics. Above 600 is Maia, playing it straight.
+  const move=mood=="high"?maiaMove(s,3000):mood=="low"?Promise.resolve().then(()=>botMove(s,100)):mood=="side"?blindMove(s,Math.max(1000,elo)):elo<=600?Promise.resolve().then(()=>swindle(s,huntBrilliant(s,mood=="trick"?trickiest(s,legal(s)):botMove(s,elo),elo))):maiaMove(s,elo);
+  move.then(m=>{
     if(g!=gen)return;
-    m=swindle(s,huntBrilliant(s,m,elo));
     setTimeout(()=>{if(g==gen)done(m);},Math.max(0,thinkTime(s,m)-(Date.now()-from)));
   }).catch(e=>{
     console.error(e);if(g!=gen)return;
