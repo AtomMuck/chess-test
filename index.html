@@ -69,6 +69,19 @@ main{padding-bottom:64px}
 :root[data-wild="v2"] #board{--l:#e6d2f5!important;--d:#8a46b8!important}
 :root[data-wild="v3"] #board{--l:#d6ccf6!important;--d:#4b2fa3!important}
 select:disabled{opacity:.5;cursor:not-allowed}
+/* bot playing white: the inverse of each purple */
+:root[data-theme="light"][data-wild="v1w"]{--bg:#dae0d3}
+:root[data-theme="light"][data-wild="v2w"]{--bg:#d1f2b8}
+:root[data-theme="light"][data-wild="v3w"]{--bg:#d8eea3}
+:root[data-theme="dark"][data-wild="v1w"]{--bg:#1e2218}
+:root[data-theme="dark"][data-wild="v2w"]{--bg:#1d3a08}
+:root[data-theme="dark"][data-wild="v3w"]{--bg:#45520a}
+:root[data-theme="grey"][data-wild="v1w"]{--bg:#868e7c}
+:root[data-theme="grey"][data-wild="v2w"]{--bg:#7ca862}
+:root[data-theme="grey"][data-wild="v3w"]{--bg:#92a850}
+:root[data-wild="v1w"] #board{--l:#dfe4d8!important;--d:#8a967a!important}
+:root[data-wild="v2w"] #board{--l:#e1f5d2!important;--d:#74b846!important}
+:root[data-wild="v3w"] #board{--l:#ecf6cc!important;--d:#87a32f!important}
 </style></head><body><button id="theme"></button>
 <p id="disclaimer">Ratings are estimates only and may differ from your true strength by 200 points or more.</p>
 <main>
@@ -486,14 +499,48 @@ async function agree(s,past){
   const score=ms.map((m,i)=>value(m)+60*Math.log(w[i]+1e-6));
   return ms[score.indexOf(Math.max(...score))];
 }
+// Bot as white: it can't see the last two moves. It thinks about the older position (and the four moves
+// before that), then plays its favorite idea that still happens to be legal.
+async function staleMove(s,pick){
+  const end=states.length-2,past=states.slice(Math.max(0,end-5),end),old=past[past.length-1],now=legal(s);
+  const fits=m=>m&&old.b[m.f]==s.b[m.f]&&now.find(x=>x.f==m.f&&x.to==m.to&&x.pr==m.pr);
+  let m=fits(await pick(old,past));
+  if(!m){
+    const{ms,w}=await maiaScores(old,3000,past);
+    m=ms.map((x,i)=>[w[i],x]).sort((a,b)=>b[0]-a[0]).map(x=>fits(x[1])).find(Boolean);
+  }
+  return m||now[Math.random()*now.length|0];
+}
+// Secret run: both engines at full strength. Mine runs in a background worker so the page doesn't freeze.
+function engineTask(data){
+  const run=d=>d.two?d.two.map(m=>({m,v:-search(make(d.s,m),4,-1e9,1e9,true)})).reduce((a,b)=>b.v>a.v?b:a).m:think(d.s,d.past,d.limit,40);
+  return new Promise(done=>{
+    const direct=()=>setTimeout(()=>done(run(data)),30);
+    try{
+      const url=URL.createObjectURL(new Blob([$("engine").textContent+";const run="+run+";onmessage=e=>postMessage(run(e.data))"],{type:"text/javascript"}));
+      const w=new Worker(url),end=()=>{w.terminate();URL.revokeObjectURL(url);};
+      w.onmessage=e=>{end();done(e.data);};w.onerror=()=>{end();direct();};w.postMessage(data);
+    }catch(e){direct();}
+  });
+}
+// 7.5s a turn: white thinks once, black splits it across the three moves it plans
+const myBest=t=>engineTask({s:t,past:Object.keys(seen),limit:S.t>0?7500:2500});
+async function maiaBest(t,past){const{ms,w}=await maiaScores(t,3000,past);return ms[w.indexOf(Math.max(...w))];}
+async function bestOfTwo(t,past){
+  const a=await myBest(t),b=await maiaBest(t,past);
+  return a.f==b.f&&a.to==b.to&&a.pr==b.pr?a:engineTask({s:t,two:[a,b]});
+}
 function trickMove(s,elo){
   const standard=(t,past)=>elo<=600?Promise.resolve(trickiest(t,legal(t))):maiaTrick(t,elo,past);
   const pick=[standard,(t,past)=>maiaTrick(t,3000,past),agree][variant()-1];
+  const full=secret?[myBest,maiaBest,bestOfTwo][variant()-1]:pick;
+  if(secret)elo=3000;
+  if(secret&&s.t>0&&states.length>2)return staleMove(s,full);
   // variant 2 always plays blind; in the secret run every variant does
-  return secret||variant()==2?blindMove(s,Math.max(1000,elo),pick):pick(s,states);
+  return secret||variant()==2?blindMove(s,Math.max(1000,elo),full):pick(s,states);
 }
 function newHunts(){$("boardSel").disabled=secret;mood=secret?"trick":Math.random()<.008?flipWild():flipMood();die=1+(Math.random()*6|0);plan=[];
-  document.documentElement.dataset.wild=secret?"v"+variant():["high","low","side"].includes(mood)?mood:"";const r=Math.random();budget=r<.7?1:r<.92?2:3;hunts=lastHunt=0;brag=false;}
+  document.documentElement.dataset.wild=secret?"v"+variant()+((data.games.length%2?-1:1)<0?"w":""):["high","low","side"].includes(mood)?mood:"";const r=Math.random();budget=r<.7?1:r<.92?2:3;hunts=lastHunt=0;brag=false;}
 const material=(s,t)=>s.b.reduce((v,p)=>v+(p&&side(p)==t?VAL[p.toUpperCase()]:0),0);
 function huntBrilliant(s,m,elo){
   if(elo>600||hunts>=budget||states.length<14||states.length-lastHunt<10||Math.random()>.35)return m;
