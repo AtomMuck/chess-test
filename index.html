@@ -50,8 +50,25 @@ main{padding-top:56px}
 :root[data-theme="grey"][data-wild="low"]{--bg:#989898}
 :root[data-theme="grey"][data-wild="side"]{--bg:#7c748c}
 body{transition:background .8s}
-#disclaimer{position:fixed;right:10px;bottom:calc(8px + env(safe-area-inset-bottom,0px));max-width:260px;margin:0;font-size:11px;line-height:1.4;text-align:right;color:var(--mute);pointer-events:none;z-index:2}
+#disclaimer{position:fixed;right:10px;bottom:calc(8px + env(safe-area-inset-bottom,0px));max-width:260px;margin:0;font-size:11px;line-height:1.4;text-align:right;color:var(--mute);cursor:default;user-select:none;-webkit-user-select:none;z-index:2}
 main{padding-bottom:64px}
+:root[data-theme="light"][data-wild="v1"]{--bg:#d9d3e0}
+:root[data-theme="light"][data-wild="v2"]{--bg:#d9b8f2}
+:root[data-theme="light"][data-wild="v3"]{--bg:#b9a3ee}
+:root[data-theme="dark"][data-wild="v1"]{--bg:#1c1822}
+:root[data-theme="dark"][data-wild="v2"]{--bg:#25083a}
+:root[data-theme="dark"][data-wild="v3"]{--bg:#170a52}
+:root[data-theme="grey"][data-wild="v1"]{--bg:#847c8e}
+:root[data-theme="grey"][data-wild="v2"]{--bg:#8e62a8}
+:root[data-theme="grey"][data-wild="v3"]{--bg:#6650a8}
+/* secret run: pieces sit slightly wrong, tiles match the purple, board choice locked */
+:root[data-wild^="v"] #board .pc{rotate:4deg;translate:2% 1%;filter:saturate(.75) contrast(.95)}
+:root[data-wild^="v"] #board .s:nth-child(3n) .pc{rotate:-5deg;translate:-3% 0}
+:root[data-wild^="v"] #board .s:nth-child(5n) .pc{rotate:2deg;translate:0 -3%;scale:.93}
+:root[data-wild="v1"] #board{--l:#ddd8e4!important;--d:#867a96!important}
+:root[data-wild="v2"] #board{--l:#e6d2f5!important;--d:#8a46b8!important}
+:root[data-wild="v3"] #board{--l:#d6ccf6!important;--d:#4b2fa3!important}
+select:disabled{opacity:.5;cursor:not-allowed}
 </style></head><body><button id="theme"></button>
 <p id="disclaimer">Ratings are estimates only and may differ from your true strength by 200 points or more.</p>
 <main>
@@ -360,13 +377,13 @@ function newGame(){
   gen++;if(data.games.length>=10)return finish();
   S=start();states=[S];newHunts();me=data.games.length%2?-1:1;sel=-1;last=null;loss=count=0;hist=[];over=false;seen={};
   $("next").hidden=true;$("resign").hidden=false;$("review").hidden=true;$("promoBox").hidden=false;rv.g=-1;
-  $("status").textContent="Game "+(data.games.length+1)+" of 10. You are "+(me>0?"white.":"black.");
+  $("status").textContent=(secret?"Blind trickster, game ":"Game ")+(data.games.length+1)+" of 10. You are "+(me>0?"white.":"black.");
   draw();if(me<0)reply();
 }
 function end(res,why){
   over=true;gen++;
-  data.games.push({res,bot:botElo(),acpl:count?loss/count:300,moves:count,me,hist,wild:["high","low","side"].includes(mood)});
-  try{localStorage.setItem(KEY,JSON.stringify(data))}catch(e){}
+  data.games.push({res,bot:botElo(),acpl:count?loss/count:300,moves:count,me,hist,wild:["high","low","side"].includes(mood)||(mood=="trick"&&variant()>1)});
+  try{localStorage.setItem(KEY+(secret?"s":""),JSON.stringify(data))}catch(e){}
   $("resign").hidden=true;draw();
   if(data.games.length>=10)return finish();
   $("status").textContent=why+(res==1?" You win.":res?" Draw.":" Bot wins.");$("next").hidden=false;
@@ -377,6 +394,11 @@ function finish(){
   $("next").hidden=true;$("resign").hidden=true;
   document.querySelector("h1").textContent=e>=2400?"2400+":lo+"–"+(lo+50);
   $("status").textContent="Your estimated rating. Ten games only give a ballpark.";
+  if(secret){
+    const n=r=>data.games.filter(g=>g.res==r).length;
+    document.querySelector("h1").textContent=n(1)+"-"+n(.5)+"-"+n(0);
+    $("status").textContent="Blind trickster run: wins, draws, losses. No rating for this one.";
+  }
   $("resign").hidden=true;$("promoBox").hidden=true;openReview(0);
 }
 function check(){
@@ -396,8 +418,8 @@ function loadMaia(){
   return session;
 }
 const flip=(i,t)=>t>0?(7-(i>>3))*8+(i&7):i; // board index to Maia square, mirrored for black
-async function maiaMove(s,elo){
-  const model=await loadMaia(),hist=states.slice(-8);while(hist.length<8)hist.unshift(hist[0]);
+async function maiaScores(s,elo,past=states){
+  const model=await loadMaia(),hist=past.slice(-8);while(hist.length<8)hist.unshift(hist[0]);
   const x=new Float32Array(64*96);
   hist.forEach((h,n)=>h.b.forEach((p,i)=>{if(p)x[flip(i,h.t)*96+n*12+"pnbrqk".indexOf(p.toLowerCase())+(side(p)==h.t?0:6)]=1;}));
   const num=v=>new ort.Tensor("int64",BigInt64Array.from([BigInt(Math.round(v))]),[1]);
@@ -406,7 +428,10 @@ async function maiaMove(s,elo){
   const ms=legal(s),logit=m=>{const f=flip(m.f,s.t),t=flip(m.to,s.t);return out[m.pr?4096+(f&7)*32+(t&7)*4+"QRBN".indexOf(m.pr):f*64+t];};
   const l=ms.map(logit),top=Math.max(...l),w=l.map(v=>Math.exp((v-top)/temp)),sum=w.reduce((a,b)=>a+b);
   unsure=1-1/sum; // how torn it is between moves
-  if(mood=="trick")return trickiest(s,ms.filter((m,i)=>w[i]>=.08)); // only moves a human might play
+  return{ms,w};
+}
+async function maiaMove(s,elo,past){
+  const{ms,w}=await maiaScores(s,elo,past);
   // sample like a human, including the occasional bad move
   const keep=w;let r=Math.random()*keep.reduce((a,b)=>a+b);
   for(let i=0;i<ms.length;i++)if((r-=keep[i])<0)return ms[i];
@@ -433,19 +458,42 @@ function trickiest(s,moves){
 // Wildcard (0.8% of games): a coin picks a 100 bot or Maia's limit. 1 in 10 of these lands on its side.
 let plan=[];
 const flipWild=()=>Math.random()<.1?"side":Math.random()<.5?"high":"low";
-// On its side: plan 3 moves from one look at the board, guessing your replies, then play them blind
-async function blindMove(s,elo){
+// Blind play: plan 3 moves from one look at the board, guessing your replies, then play them without looking
+async function blindMove(s,elo,pick){
   let m=plan.shift();
   const same=x=>m&&x.f==m.f&&x.to==m.to&&x.pr==m.pr;
   if(!legal(s).some(same)){
-    plan=[];let t=s;const keep=states.slice();
-    for(let i=0;i<5&&legal(t).length;i++){const x=await maiaMove(t,elo);if(i%2==0)plan.push(x);t=make(t,x);states.push(t);}
-    states=keep;m=plan.shift();
+    const mine=[],seenSoFar=states.slice(),g=gen;let t=s;
+    for(let i=0;i<5&&legal(t).length;i++){
+      const x=i%2?await maiaMove(t,elo,seenSoFar):await pick(t,seenSoFar);
+      if(i%2==0)mine.push(x);t=make(t,x);seenSoFar.push(t);
+    }
+    if(g!=gen)return;
+    m=mine.shift();plan=mine;
   }
   return legal(s).find(same);
 }
-function newHunts(){mood=Math.random()<.008?flipWild():flipMood();plan=[];
-  document.documentElement.dataset.wild=["high","low","side"].includes(mood)?mood:"";const r=Math.random();budget=r<.7?1:r<.92?2:3;hunts=lastHunt=0;brag=false;}
+// Trickster variants, picked by a die: 1 or 3 standard, 2 or 4 blind Maia, 5 or 6 both engines agree
+let die=1,secret=false;
+const variant=()=>die==1||die==3?1:die==2||die==4?2:3;
+async function maiaTrick(s,elo,past){
+  const{ms,w}=await maiaScores(s,elo,past);
+  return trickiest(s,ms.filter((m,i)=>w[i]>=.08)); // only moves a human might play
+}
+// Both models name a move. If they differ, they settle on the best compromise of the two opinions.
+async function agree(s,past){
+  const{ms,w}=await maiaScores(s,3000,past),mine=rate(s,ms,3,true),value=m=>mine.find(x=>x.m.f==m.f&&x.m.to==m.to&&x.m.pr==m.pr).v;
+  const score=ms.map((m,i)=>value(m)+60*Math.log(w[i]+1e-6));
+  return ms[score.indexOf(Math.max(...score))];
+}
+function trickMove(s,elo){
+  const standard=(t,past)=>elo<=600?Promise.resolve(trickiest(t,legal(t))):maiaTrick(t,elo,past);
+  const pick=[standard,(t,past)=>maiaTrick(t,3000,past),agree][variant()-1];
+  // variant 2 always plays blind; in the secret run every variant does
+  return secret||variant()==2?blindMove(s,Math.max(1000,elo),pick):pick(s,states);
+}
+function newHunts(){$("boardSel").disabled=secret;mood=secret?"trick":Math.random()<.008?flipWild():flipMood();die=1+(Math.random()*6|0);plan=[];
+  document.documentElement.dataset.wild=secret?"v"+variant():["high","low","side"].includes(mood)?mood:"";const r=Math.random();budget=r<.7?1:r<.92?2:3;hunts=lastHunt=0;brag=false;}
 const material=(s,t)=>s.b.reduce((v,p)=>v+(p&&side(p)==t?VAL[p.toUpperCase()]:0),0);
 function huntBrilliant(s,m,elo){
   if(elo>600||hunts>=budget||states.length<14||states.length-lastHunt<10||Math.random()>.35)return m;
@@ -477,7 +525,7 @@ function thinkTime(s,m){
 function askBot(done){
   const elo=botElo(),s=S,g=gen,from=Date.now();unsure=.5;
   // 200 to 600 is my bot, with the blunders and antics. Above 600 is Maia, playing it straight.
-  const move=mood=="high"?maiaMove(s,3000):mood=="low"?Promise.resolve().then(()=>botMove(s,100)):mood=="side"?blindMove(s,Math.max(1000,elo)):elo<=600?Promise.resolve().then(()=>swindle(s,huntBrilliant(s,mood=="trick"?trickiest(s,legal(s)):botMove(s,elo),elo))):maiaMove(s,elo);
+  const move=mood=="high"?maiaMove(s,3000):mood=="low"?Promise.resolve().then(()=>botMove(s,100)):mood=="side"?blindMove(s,Math.max(1000,elo),(t,past)=>maiaMove(t,Math.max(1000,elo),past)):mood=="trick"?new Promise(r=>setTimeout(r,30)).then(()=>trickMove(s,elo)).then(m=>m&&elo<=600&&!secret&&variant()==1?swindle(s,huntBrilliant(s,m,elo)):m):elo<=600?Promise.resolve().then(()=>swindle(s,huntBrilliant(s,botMove(s,elo),elo))):maiaMove(s,elo);
   move.then(m=>{
     if(g!=gen)return;
     setTimeout(()=>{if(g==gen)done(m);},Math.max(0,thinkTime(s,m)-(Date.now()-from)));
@@ -549,12 +597,17 @@ function show(i){
 }
 $("prev").onclick=()=>show(rv.i-1);$("fwd").onclick=()=>show(rv.i+1);
 $("mute").onclick=()=>{muted=!muted;$("mute").textContent="Sound: "+(muted?"off":"on")};
+$("disclaimer").onclick=()=>{
+  secret=!secret;data={games:[]};document.documentElement.dataset.wild="";$("boardSel").disabled=secret;
+  try{data=JSON.parse(localStorage.getItem(KEY+(secret?"s":"")))||data}catch(e){}
+  document.querySelector("h1").textContent="???";newGame();
+};
 $("next").onclick=newGame;
 $("resign").onclick=()=>{if(!over)end(0,"You resigned.")};
 let armed=false;
 $("reset").onclick=()=>{
   if(!armed){armed=true;$("reset").textContent="Click again to erase results";setTimeout(()=>{armed=false;$("reset").textContent="Restart test"},3000);return;}
-  data={games:[]};try{localStorage.removeItem(KEY)}catch(e){}
+  data={games:[]};try{localStorage.removeItem(KEY+(secret?"s":""))}catch(e){}
   document.querySelector("h1").textContent="???";armed=false;$("reset").textContent="Restart test";newGame();
 };
 loadMaia().catch(()=>{});
